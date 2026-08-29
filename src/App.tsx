@@ -188,32 +188,83 @@ interface CuratedPlaylist {
 
 interface SearchResult {
   id: string;
-  name: string;
-  artists: { primary: { name: string }[] };
-  image: { quality: string; url: string }[];
-  downloadUrl: { quality: string; url: string }[];
+  name?: string;
+  title?: string;
+  songName?: string;
+  artists?: any;
+  artist?: string;
+  primaryArtists?: string;
+  image: any;
+  downloadUrl: any;
   duration: number;
 }
 
 /* ─── API helper ─── */
-const NEPTUNE_BASE = 'https://nepotuneapi.vercel.app';
+const API_BASES = [
+  "https://saavn.dev/api/search/songs?query=",
+  "https://jiosavan-azure.vercel.app/api/search/songs?query=",
+  "https://nepotuneapi.vercel.app/api/search/songs?query=",
+];
+
+function getDirectAudioUrl(track: any) {
+  const downloadUrl = Array.isArray(track.downloadUrl) ? track.downloadUrl : [];
+  const highestBitrate = downloadUrl[downloadUrl.length - 1];
+  if (typeof highestBitrate === "string") return highestBitrate;
+  return highestBitrate?.link || highestBitrate?.url || track.downloadUrl?.[4]?.url || track.downloadUrl?.[3]?.url || track.downloadUrl?.[2]?.url || track.downloadUrl?.[0]?.url || "";
+}
+
+function getTrackImage(track: any) {
+  const images = Array.isArray(track.image) ? track.image : [];
+  const best = images[images.length - 1];
+  if (typeof best === "string") return best;
+  return best?.url || best?.link || track.image?.[2]?.url || track.image?.[1]?.url || track.image?.[0]?.url || "";
+}
+
+function getTrackArtist(track: any) {
+  if (typeof track.primaryArtists === "string") return track.primaryArtists;
+  if (typeof track.artist === "string") return track.artist;
+  if (Array.isArray(track.artists?.primary)) {
+    return track.artists.primary.map((artist: any) => artist.name).filter(Boolean).join(", ");
+  }
+  if (Array.isArray(track.artists)) {
+    return track.artists.map((artist: any) => typeof artist === "string" ? artist : artist.name).filter(Boolean).join(", ");
+  }
+  return "Unknown artist";
+}
 
 async function searchSongs(query: string): Promise<Song[]> {
-  try {
-    const res = await fetch(`${NEPTUNE_BASE}/api/search/songs?query=${encodeURIComponent(query)}`);
-    const json = await res.json();
-    if (!json.success || !json.data?.results) return [];
-    return json.data.results.slice(0, 12).map((r: SearchResult) => ({
-      id: r.id,
-      name: r.name,
-      artist: r.artists?.primary?.map((a: { name: string }) => a.name).join(', ') || 'Unknown',
-      image: r.image?.[2]?.url || r.image?.[1]?.url || r.image?.[0]?.url || '',
-      downloadUrl: r.downloadUrl?.[4]?.url || r.downloadUrl?.[3]?.url || r.downloadUrl?.[2]?.url || r.downloadUrl?.[0]?.url || '',
-      duration: r.duration || 0,
-    }));
-  } catch {
-    return [];
+  for (const base of API_BASES) {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 7000);
+      let res;
+      try {
+        res = await fetch(`${base}${encodeURIComponent(query)}`, { signal: controller.signal });
+      } finally {
+        window.clearTimeout(timer);
+      }
+      if (!res.ok) continue;
+      const json = await res.json();
+      
+      let results = json?.data?.results;
+      if (!results && json?.results) {
+        results = json.results;
+      }
+      if (!results || !Array.isArray(results)) continue;
+      
+      return results.slice(0, 12).map((r: SearchResult) => ({
+        id: r.id || '',
+        name: r.name || r.title || r.songName || 'Unknown Title',
+        artist: getTrackArtist(r),
+        image: getTrackImage(r),
+        downloadUrl: getDirectAudioUrl(r),
+        duration: r.duration || 0,
+      }));
+    } catch {
+      // Continue to next mirror on failure
+    }
   }
+  return [];
 }
 
 /* ─── Default queue and curated playlists ─── */
